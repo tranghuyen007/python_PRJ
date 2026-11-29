@@ -11,6 +11,7 @@ from models.progress import (
     ReviewSession,
     ReviewSessionItem,
     UserDailyActivity,
+    UserLearningState,
     UserTopicProgress,
     UserWordProgress,
 )
@@ -490,4 +491,34 @@ def submit_quick_review_answer(
         "completed_items": review_session.completed_items,
         "total_items": review_session.total_items,
         "session_completed": review_session.completed_at is not None,
+    }
+
+
+def get_learning_state(db: Session, user: User) -> dict:
+    row = db.query(UserLearningState).filter_by(user_id=user.user_id).first()
+    if row is None:
+        return {"data": None, "updated_at": None}
+    return {
+        "data": row.data or {},
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def save_learning_state(db: Session, user: User, data: dict) -> dict:
+    row = db.query(UserLearningState).filter_by(user_id=user.user_id).first()
+    if row is None:
+        row = UserLearningState(user_id=user.user_id, data=data)
+        db.add(row)
+    else:
+        row.data = data
+        row.updated_at = _now()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(row)
+    return {
+        "data": row.data,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }

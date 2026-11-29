@@ -199,8 +199,86 @@ const LessonPage = (() => {
   }
   function saveProgress(silent) {
     writeJSON(KEYS.progress, state);
+    scheduleServerSave();
     renderTopbar();
     if (!silent) document.dispatchEvent(new CustomEvent("vocabbit:progress"));
+  }
+
+  // ---------------------------------------------------------------
+  // ĐỒNG BỘ TIẾN ĐỘ LÊN SERVER (/progress/state)
+  // localStorage chỉ là bộ nhớ tạm của trình duyệt: đăng xuất là bị xoá, đổi máy là mất.
+  // Vì vậy điểm, trạng thái bài kiểm tra unit / bài kiểm tra tổng... được lưu thêm lên server.
+  // ---------------------------------------------------------------
+  let saveTimer = null;
+  let learnQueue = Promise.resolve();
+  let serverReady = false; // chỉ đẩy lên server sau khi đã tải + gộp bản trên server
+
+  function scheduleServerSave() {
+    if (DEMO_MODE || !serverReady) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => flushServerSave(), 600);
+  }
+
+  // keepalive: request vẫn được gửi xong dù trang đang chuyển (vd: bấm Đăng xuất)
+  function flushServerSave(keepalive) {
+    if (DEMO_MODE || !serverReady || !state) return Promise.resolve();
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    const headers = authHeader();
+    if (!headers.Authorization) return Promise.resolve();
+    const body = JSON.stringify({ data: state });
+    return fetch(`${API_BASE_URL}/progress/state`, {
+      method: "PUT",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body,
+      keepalive: !!keepalive && body.length < 60000 // trình duyệt giới hạn keepalive ~64KB
+    }).catch(() => { /* lỗi mạng: vẫn còn bản trong localStorage, lần lưu sau gửi lại */ });
+  }
+
+  const union = (a, b) => [...new Set([...(a || []), ...(b || [])])].sort((x, y) => x - y);
+
+  // Gộp 2 bản tiến độ: tiến độ chỉ tăng, không bao giờ bị bản cũ hơn ghi đè mất
+  function mergeProgress(a, b) {
+    a = Object.assign(emptyProgress(), a || {});
+    b = Object.assign(emptyProgress(), b || {});
+    const out = { ...b, ...a };
+
+    out.lessons = {};
+    new Set([...Object.keys(a.lessons), ...Object.keys(b.lessons)]).forEach((id) => {
+      const x = a.lessons[id] || {}, y = b.lessons[id] || {};
+      out.lessons[id] = {
+        ...y, ...x,
+        learned: union(x.learned, y.learned),
+        seen: union(x.seen, y.seen),
+        flips: union(x.flips, y.flips),
+        best: Math.max(x.best || 0, y.best || 0),
+        passed: !!(x.passed || y.passed)
+      };
+    });
+
+    out.tests = {};
+    new Set([...Object.keys(a.tests), ...Object.keys(b.tests)]).forEach((id) => {
+      const x = a.tests[id] || {}, y = b.tests[id] || {};
+      const newer = (x.at || 0) >= (y.at || 0) ? x : y;
+      out.tests[id] = {
+        ...newer,
+        best: Math.max(x.best || 0, y.best || 0),
+        passed: !!(x.passed || y.passed)
+      };
+    });
+
+    out.points = Math.max(a.points || 0, b.points || 0);
+    out.activity = { ...b.activity };
+    Object.entries(a.activity || {}).forEach(([d, n]) => { out.activity[d] = Math.max(out.activity[d] || 0, n); });
+    out.placement = a.placement || b.placement || null;
+    out.placementLevel = a.placementLevel || b.placementLevel;
+    out.reviews = { ...(b.reviews || {}), ...(a.reviews || {}) };
+    out.exams = { ...(b.exams || {}), ...(a.exams || {}) };
+    out.pronounce = {
+      topics: { ...(b.pronounce?.topics || {}), ...(a.pronounce?.topics || {}) },
+      items: { ...(b.pronounce?.items || {}), ...(a.pronounce?.items || {}) }
+    };
+    return out;
   }
 
   function loadProfile() {
@@ -283,6 +361,14 @@ const LessonPage = (() => {
 
   async function loadServerProgress() {
     if (DEMO_MODE) return;
+    // 1) Bản tiến độ đầy đủ đã lưu trên server -> gộp với bản trong trình duyệt
+    try {
+      const res = await fetch(`${API_BASE_URL}/progress/state`, { headers: authHeader() });
+      if (res.ok) {
+        const body = await res.json();
+        if (body && body.data) state = mergeProgress(state, body.data);
+      }
+    } catch (err) { /* server tạm lỗi: dùng bản local */ }
     try {
       const streakRes = await fetch(`${API_BASE_URL}/progress/streak`, { headers: authHeader() });
       if (streakRes.ok) {
@@ -305,14 +391,17 @@ const LessonPage = (() => {
             const learnedIndexes = lesson.words
               .map((word, index) => learnedIds.has(word.word_id) ? index : null)
               .filter((index) => index !== null);
-            setLs(lesson.id, {
-              learned: learnedIndexes,
-              passed: learnedIndexes.length >= lesson.words.length
-            });
+            // GỘP từ đã học (không ghi đè), và KHÔNG tự đánh dấu "đã qua kiểm tra":
+            // học đủ từ chưa có nghĩa là đã làm bài kiểm tra unit.
+            setLs(lesson.id, { learned: union(ls(lesson.id).learned, learnedIndexes) });
           }
         } catch (err) { /* giữ tiến độ local nếu API tạm lỗi */ }
       }
     }
+    writeJSON(KEYS.progress, state);
+    serverReady = true;
+    // Đẩy bản đã gộp lên server (lần đầu server chưa có, hoặc trình duyệt có phần mới hơn)
+    flushServerSave();
   }
 
   // ---------------------------------------------------------------
@@ -1112,6 +1201,8 @@ const LessonPage = (() => {
 
     // Rời sang trang khác (Ôn tập, Hồ sơ...) thì đóng modal
     window.addEventListener("hashchange", closeAll);
+    // Đóng tab / tải lại trang khi còn thay đổi chưa gửi -> gửi nốt
+    window.addEventListener("pagehide", () => { if (saveTimer) flushServerSave(true); });
   }
 
   // ---------------------------------------------------------------
@@ -1177,15 +1268,18 @@ const LessonPage = (() => {
         const found = findLesson(id);
         if (found) {
           const topicId = found.t.topicId;
-          add.forEach((index) => {
+          // Gửi LẦN LƯỢT từng từ (gửi song song dễ đụng nhau khi SQLite tạo dòng tiến độ mới)
+          learnQueue = add.reduce((chain, index) => chain.then(async () => {
             const word = found.lesson.words[index];
-            if (word?.word_id && topicId) {
-              fetch(`${API_BASE_URL}/topics/${topicId}/words/${word.word_id}/learn`, {
+            if (!word?.word_id || !topicId) return;
+            try {
+              const res = await fetch(`${API_BASE_URL}/topics/${topicId}/words/${word.word_id}/learn`, {
                 method: "POST",
                 headers: authHeader()
-              }).catch(() => {});
-            }
-          });
+              });
+              if (!res.ok) console.warn("Lưu từ đã học thất bại", word.word_id, res.status);
+            } catch (err) { /* lỗi mạng: từ vẫn nằm trong bản tiến độ /progress/state */ }
+          }), learnQueue);
         }
       }
       return add.length;
@@ -1247,6 +1341,8 @@ const LessonPage = (() => {
     dayKey,
     isDemo: DEMO_MODE,
     authHeader,
+    // sidebar.js gọi trước khi đăng xuất để chắc chắn tiến độ mới nhất đã lên server
+    flush: () => flushServerSave(true),
     stats() {
       const lessons = LEVELS.flatMap((lv) => allLessons(lv));
       const done = lessons.filter(lessonDone);

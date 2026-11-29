@@ -47,3 +47,12 @@ class LearningStreakResponse(BaseModel):
     longest_streak: int
     total_active_days: int
     activity_dates: list[str]
+
+
+class LearningStateUpdate(BaseModel):
+    data: dict[str, Any]
+
+
+class LearningStateResponse(BaseModel):
+    data: dict[str, Any] | None = None
+    updated_at: str | None = None

@@ -110,3 +110,24 @@ class ReviewSessionItem(Base):
     is_answered = Column(Integer, nullable=False, default=0, server_default="0")
     is_correct = Column(Integer, nullable=False, default=0, server_default="0")
     answered_at = Column(DateTime)
+
+
+class UserLearningState(Base):
+    """Toàn bộ tiến độ phía giao diện (điểm, bài kiểm tra unit, bài kiểm tra tổng...)
+    lưu dạng JSON theo từng tài khoản, để đăng xuất / đổi máy vẫn còn."""
+
+    __tablename__ = "user_learning_state"
+
+    user_learning_state_id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    data = Column(JSON, nullable=False, default=dict)
+    updated_at = Column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+    )

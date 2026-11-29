@@ -45,6 +45,8 @@ const LOGOUT_SNAPSHOT_PREFIX = "vocabbit_snapshot:";
 
 document.getElementById("logoutBtn").addEventListener("click", () => {
   const isDemo = typeof LessonPage !== "undefined" && LessonPage.api && LessonPage.api.isDemo;
+  // 0) Gửi tiến độ mới nhất lên server TRƯỚC khi xoá token (keepalive nên vẫn gửi xong khi chuyển trang)
+  try { if (!isDemo && LessonPage.api.flush) LessonPage.api.flush(); } catch (err) { /* bỏ qua */ }
   try {
     // 1) Chụp lại toàn bộ tiến độ ngay lúc đăng xuất, gắn theo gmail của người học
     const user = JSON.parse(localStorage.getItem("vocabbit_user") || "null");

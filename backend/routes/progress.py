@@ -5,6 +5,8 @@ from app.security import get_current_user, get_db
 from models.user import User
 from schemas.progress import (
     LearnedWordResponse,
+    LearningStateResponse,
+    LearningStateUpdate,
     QuickReviewAnswer,
     QuickReviewAnswerResponse,
     QuickReviewSessionResponse,
@@ -17,6 +19,8 @@ from services.progress_service import (
     mark_word_learned,
     submit_quick_review_answer,
     get_learning_streak,
+    get_learning_state,
+    save_learning_state,
 )
 
 
@@ -29,6 +33,23 @@ def read_learning_streak(
     user: User = Depends(get_current_user),
 ):
     return get_learning_streak(db, user)
+
+
+@router.get("/progress/state", response_model=LearningStateResponse)
+def read_learning_state(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return get_learning_state(db, user)
+
+
+@router.put("/progress/state", response_model=LearningStateResponse)
+def update_learning_state(
+    data: LearningStateUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return save_learning_state(db, user, data.data)
 
 
 @router.get(
