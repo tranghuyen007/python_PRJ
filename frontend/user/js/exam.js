@@ -88,7 +88,7 @@ const ExamPage = (() => {
             prompt: "Chọn nghĩa đúng của từ:",
             word: item.question_data.word,
             pronunciation: item.question_data.pronunciation,
-            sentence: item.question_data.word,
+            sentence: esc(item.question_data.word), // q.sentence là HTML đã escape sẵn (giống markWord ở lesson.js)
             options: item.question_data.options,
             answer: null
           })),
@@ -215,7 +215,7 @@ const ExamPage = (() => {
             <span class="st-chip">${esc(q.level)} · Câu ${i + 1} / ${n}</span>
           </div>
           <h2 class="ex-q">${esc(q.prompt)}</h2>
-          ${q.sentence ? `<div class="ex-sentence">${esc(q.sentence)}${q.pronunciation ? `<br><small>${esc(q.pronunciation)}</small>` : ""}</div>` : ""}
+          ${q.sentence ? `<div class="ex-sentence">${q.sentence}${q.pronunciation ? `<br><small>${esc(q.pronunciation)}</small>` : ""}</div>` : ""}
           ${body}
           <p class="ex-status">${I.info} ${status}</p>
           <div class="ex-actions">${actions}</div>
